@@ -4,3 +4,6 @@ obj/
 
 # Binarios externos baixados pelo get-tools.ps1
 tools/*.exe
+tools/win-x64/
+tools/win-arm64/
+dist/

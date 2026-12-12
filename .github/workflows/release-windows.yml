@@ -1,0 +1,92 @@
+name: Releases Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-windows.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Versao (ex. 1.0.1)
+        type: string
+        required: true
+        default: '1.0.1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows-${{ inputs.version || '1.0.1' }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version || '1.0.1' }}
+
+jobs:
+  build:
+    runs-on: windows-2025
+    strategy:
+      matrix:
+        architecture: [win-x64, win-arm64]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Testar nomes do Instagram
+        run: dotnet run --project ./UltimateMediaDownloader/test/UMD.Sandbox -- --test-instagram-names
+      - name: Instalar compilador do instalador
+        run: choco install innosetup --version=6.7.1 --yes --no-progress
+      - name: Gerar pacotes
+        working-directory: UltimateMediaDownloader
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          ./tools/get-tools.ps1 -Arquitetura $env:ARCHITECTURE
+          ./publicar.ps1 -Versao $env:VERSION -Arquitetura $env:ARCHITECTURE -ExigirInstalador
+          $output = Get-ChildItem -Path "./dist/release-$env:VERSION-$env:ARCHITECTURE-*" -Directory
+          $base = "UltimateMediaDownloader-$env:VERSION-$env:ARCHITECTURE"
+          New-Item -ItemType Directory -Path ./release-assets | Out-Null
+          foreach ($file in "$base-setup.exe", "$base-portable.zip") {
+            Copy-Item -LiteralPath (Join-Path $output.FullName $file) -Destination ./release-assets
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.architecture }}
+          path: UltimateMediaDownloader/release-assets/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publicar releases no GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in win-x64 win-arm64; do
+            base="UltimateMediaDownloader-$VERSION-$arch"
+            test -s "artifacts/$arch/$base-setup.exe"
+            test -s "artifacts/$arch/$base-portable.zip"
+          done
+          for arch in win-x64 win-arm64; do
+            tag="v$VERSION-$arch"
+            base="UltimateMediaDownloader-$VERSION-$arch"
+            if gh release view "$tag" --json assets,isDraft > existing.json 2>/dev/null; then
+              jq -e --arg exe "$base-setup.exe" --arg zip "$base-portable.zip" \
+                '.isDraft == false and ([.assets[].name] | index($exe) != null and index($zip) != null)' existing.json
+            else
+              gh release create "$tag" \
+                "artifacts/$arch/$base-setup.exe" "artifacts/$arch/$base-portable.zip" \
+                --target "$GITHUB_SHA" --title "Ultimate Media Downloader $VERSION (${arch#win-})" \
+                --notes "Corrige os nomes dos vídeos do Instagram com títulos iguais. Inclui instalador e ZIP portátil para Windows ${arch#win-}."
+            fi
+          done

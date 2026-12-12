@@ -8,7 +8,15 @@
 ;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" instalador.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.1"
+#endif
+
+#ifndef MyArchitecture
+  #define MyArchitecture "x64compatible"
+#endif
+
+#ifndef MySourceDir
+  #define MySourceDir "dist\UltimateMediaDownloader"
 #endif
 
 #define MyAppName "Ultimate Media Downloader"
@@ -37,8 +45,8 @@ SolidCompression=yes
 WizardStyle=modern
 
 ; O aplicativo e 64 bits, entao instala em Program Files de verdade.
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#MyArchitecture}
+ArchitecturesInstallIn64BitMode={#MyArchitecture}
 
 ; Sem privilegios de administrador o usuario pode instalar so para si.
 PrivilegesRequiredOverridesAllowed=dialog
@@ -51,18 +59,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "dist\UltimateMediaDownloader\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-
-; yt-dlp, ffmpeg e deno. Sao programas separados que o aplicativo executa;
-; o NOTICE descreve as licencas de cada um.
-Source: "dist\UltimateMediaDownloader\tools\*"; DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs
-
-Source: "dist\UltimateMediaDownloader\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "dist\UltimateMediaDownloader\NOTICE";  DestDir: "{app}"; Flags: ignoreversion
-
-; Qualquer outro arquivo que a publicacao gere (caso nao seja executavel unico).
-Source: "dist\UltimateMediaDownloader\*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "dist\UltimateMediaDownloader\*.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

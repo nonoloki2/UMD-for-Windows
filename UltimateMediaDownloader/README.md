@@ -3,7 +3,20 @@
 Porte do [UMD](https://codeberg.org/nk2552003/umd) (Python/CLI, Linux) para uma
 aplicação Windows nativa.
 
-## Estado atual: Fase 1 — fundação do motor
+## Download e publicação
+
+Na [página de releases](https://github.com/nonoloki2/UMD-for-Windows/releases), escolha `win-arm64` para Windows em processador ARM64 ou `win-x64` para Windows em processador x64. Cada release tem um instalador (`setup.exe`) e um ZIP portátil. Para usar o ZIP, extraia a pasta completa e abra `UltimateMediaDownloader.exe`.
+
+Para gerar os pacotes localmente, entre nesta pasta com PowerShell, .NET 10 SDK e Inno Setup 6.3 ou posterior. O primeiro script busca as ferramentas para a arquitetura escolhida.
+
+```powershell
+.\tools\get-tools.ps1 -Arquitetura win-arm64
+.\publicar.ps1 -Arquitetura win-arm64 -Versao 1.0.1 -ExigirInstalador
+```
+
+Para x64, use `win-x64` nos dois comandos. Os artefatos saem em `dist/`. Para publicar os dois releases no GitHub, use **Actions → Releases Windows → Run workflow** e informe a versão. Consulte o [histórico de alterações](CHANGELOG.md).
+
+## Estrutura do motor
 
 O que já existe neste repositório:
 
@@ -19,8 +32,7 @@ O que já existe neste repositório:
 | `Tools/ToolManager.cs` | `scripts/install.sh` | Localiza yt-dlp.exe e ffmpeg.exe |
 | `Configuration/AppSettings.cs` | `config.json` | Configurações em `%APPDATA%` |
 
-Ainda **não** existe interface gráfica. Esta fase entrega o motor isolado, para
-ser compilado e testado antes de construir a UI em cima.
+A interface gráfica WPF está em `src/UMD.App`. O projeto `test/UMD.Sandbox` exercita o motor em separado.
 
 ## Como compilar
 
@@ -31,17 +43,15 @@ cd UltimateMediaDownloader
 dotnet build
 ```
 
-Deve compilar sem nenhum pacote NuGet. O projeto não depende de nada externo
-nesta fase.
+O SDK pode baixar pacotes de publicação do .NET durante a restauração.
 
 ## Como testar o motor
 
-Crie um projeto de console temporário para exercitar a API:
+Execute a sandbox existente:
 
 ```powershell
-dotnet new console -o test/UMD.Sandbox
-dotnet sln add test/UMD.Sandbox
-dotnet add test/UMD.Sandbox reference src/UMD.Core
+dotnet run --project test/UMD.Sandbox
+dotnet run --project test/UMD.Sandbox -- --test-instagram-names
 ```
 
 E em `Program.cs`:
@@ -81,12 +91,7 @@ Console.WriteLine(result.Success
 
 ### Binários necessários
 
-Baixe e coloque em `tools\` ao lado do executável compilado:
-
-- `yt-dlp.exe` — https://github.com/yt-dlp/yt-dlp/releases (arquivo `yt-dlp.exe`)
-- `ffmpeg.exe` — https://www.gyan.dev/ffmpeg/builds/ (build `essentials`)
-
-Se você já tiver os dois no PATH, o `ToolManager` acha sozinho.
+O script `tools/get-tools.ps1` instala yt-dlp, FFmpeg e Deno em `tools/<arquitetura>/` para a compilação. Os pacotes publicados já incluem essas ferramentas em `tools/` ao lado do executável.
 
 ## Roadmap
 

@@ -217,6 +217,15 @@ public sealed partial class YtDlpEngine
     /// </summary>
     public List<string> BuildDownloadArguments(DownloadRequest request)
     {
+        var outputTemplate = request.OutputTemplate;
+        var isInstagram = PlatformDetector.Detect(request.Url) == Platform.Instagram;
+        if (isInstagram)
+        {
+            // O mesmo titulo pode aparecer em posts diferentes e em varios itens do carrossel.
+            var fileNameStart = outputTemplate.LastIndexOfAny(['/', '\\']) + 1;
+            outputTemplate = outputTemplate.Insert(fileNameStart, "%(id,playlist_id)s-%(playlist_index|0)s - ");
+        }
+
         var args = new List<string>
         {
             "--ignore-config",
@@ -231,8 +240,11 @@ public sealed partial class YtDlpEngine
             "--concurrent-fragments", "4",
             "-f", FormatSelector.Build(request),
             "-P", request.OutputDirectory,
-            "-o", request.OutputTemplate
+            "-o", outputTemplate
         };
+
+        if (isInstagram)
+            args.Add("--no-overwrites");
 
         AddCommonArguments(args);
 

@@ -1,161 +1,90 @@
 <#
-    publicar.ps1
-
-    Gera o aplicativo pronto para distribuir.
-
-    Modos:
-      (padrao)      executavel autonomo: nao exige .NET instalado (~160 MB)
-      -ComRuntime   exige .NET 10 Desktop Runtime na maquina (~8 MB)
-
-    Resultado em:  dist\UltimateMediaDownloader\
-                   dist\UltimateMediaDownloader-1.0.0-portable.zip
-
-    Uso:
-        powershell -ExecutionPolicy Bypass -File publicar.ps1
-        powershell -ExecutionPolicy Bypass -File publicar.ps1 -ComRuntime
+Gera o ZIP portatil e, se o Inno Setup 6.3+ estiver instalado, o instalador.
+Use -ComRuntime para distribuir um pacote que exige .NET 10 Desktop Runtime.
 #>
-
 param(
+    [ValidateSet('win-x64', 'win-arm64')]
+    [string]$Arquitetura = 'win-x64',
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$Versao = '1.0.1',
     [switch]$ComRuntime,
-    [string]$Versao = '1.0.0'
+    [switch]$ExigirInstalador
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Get-Location
+$projeto = Join-Path $PSScriptRoot 'src\UMD.App\UMD.App.csproj'
+$toolsOrigem = Join-Path $PSScriptRoot "tools\$Arquitetura"
+$machine = if ($Arquitetura -eq 'win-arm64') { 0xAA64 } else { 0x8664 }
 
-if (-not (Test-Path (Join-Path $root 'UltimateMediaDownloader.sln'))) {
-    Write-Host "ERRO: rode este script na pasta que contem UltimateMediaDownloader.sln" -ForegroundColor Red
-    exit 1
+function Confirmar-Arquitetura([string]$Caminho) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Caminho))
+    try {
+        if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Binario invalido: $Caminho" }
+        $reader.BaseStream.Position = 0x3C
+        $reader.BaseStream.Position = $reader.ReadInt32()
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
+            throw "O binario $Caminho nao corresponde a $Arquitetura."
+        }
+    } finally {
+        $reader.Dispose()
+    }
 }
 
-$dist    = Join-Path $root 'dist'
-$saida   = Join-Path $dist 'UltimateMediaDownloader'
-$projeto = Join-Path $root 'src\UMD.App\UMD.App.csproj'
-
-Write-Host "=== Publicando Ultimate Media Downloader $Versao ===`n" -ForegroundColor Cyan
-
-# --- 1. Conferir os binarios externos --------------------------------------
-
-$toolsOrigem = Join-Path $root 'tools'
-$obrigatorios = @('yt-dlp.exe', 'ffmpeg.exe', 'deno.exe')
-$faltando = @()
-
-foreach ($t in $obrigatorios) {
-    if (-not (Test-Path (Join-Path $toolsOrigem $t))) { $faltando += $t }
+foreach ($nome in @('yt-dlp.exe', 'ffmpeg.exe', 'deno.exe')) {
+    $binario = Join-Path $toolsOrigem $nome
+    if (-not (Test-Path -LiteralPath $binario -PathType Leaf)) {
+        throw "Ferramenta ausente: $binario. Rode tools\get-tools.ps1 -Arquitetura $Arquitetura."
+    }
 }
+Get-ChildItem -LiteralPath $toolsOrigem -File | Where-Object { $_.Extension -in '.exe', '.dll' } |
+    ForEach-Object { Confirmar-Arquitetura $_.FullName }
 
-if ($faltando.Count -gt 0) {
-    Write-Host "ERRO: faltam binarios em tools\: $($faltando -join ', ')" -ForegroundColor Red
-    Write-Host "Rode primeiro: powershell -ExecutionPolicy Bypass -File tools\get-tools.ps1" -ForegroundColor Yellow
-    exit 1
-}
+$iscc = @(
+    (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'),
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $iscc) { $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source }
+if ($ExigirInstalador -and -not $iscc) { throw 'Inno Setup 6.3+ nao encontrado.' }
 
-Write-Host "Binarios externos: OK" -ForegroundColor Green
+$nomePacote = "UltimateMediaDownloader-$Versao-$Arquitetura"
+if ($ComRuntime) { $nomePacote += '-com-runtime' }
 
-# --- 2. Limpar a saida anterior --------------------------------------------
-
-if (Test-Path $saida) { Remove-Item $saida -Recurse -Force }
-New-Item -ItemType Directory -Path $saida -Force | Out-Null
-
-# --- 3. Publicar -----------------------------------------------------------
-
-$autonomo = -not $ComRuntime
-
-Write-Host "`nModo: $(if ($autonomo) { 'autonomo (nao exige .NET instalado)' } else { 'exige .NET 10 Desktop Runtime' })" -ForegroundColor Cyan
-Write-Host "Compilando..." -ForegroundColor Cyan
-
-$argumentos = @(
-    'publish', $projeto,
-    '-c', 'Release',
-    '-r', 'win-x64',
-    '--self-contained', $autonomo.ToString().ToLower(),
-    '-o', $saida,
-    "-p:Version=$Versao",
-    '-p:PublishSingleFile=true',
-    '--nologo'
-)
-
-& dotnet @argumentos
-
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "`nA publicacao falhou." -ForegroundColor Red
-    exit 1
-}
-
-# --- 4. Copiar os binarios externos ----------------------------------------
-
-# O alvo CopyExternalTools do csproj roda depois de Build, que grava em bin\.
-# A publicacao usa outra pasta, entao a copia precisa ser refeita aqui.
+$execucao = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$dist = Join-Path $PSScriptRoot "dist\release-$Versao-$Arquitetura-$execucao"
+$saida = Join-Path $dist 'UltimateMediaDownloader'
 $toolsDestino = Join-Path $saida 'tools'
 New-Item -ItemType Directory -Path $toolsDestino -Force | Out-Null
-Copy-Item (Join-Path $toolsOrigem '*.exe') $toolsDestino -Force
 
-Write-Host "`nFerramentas copiadas para tools\" -ForegroundColor Green
+$autonomo = (-not $ComRuntime).ToString().ToLowerInvariant()
+$argumentos = @(
+    'publish', $projeto, '-c', 'Release', '-r', $Arquitetura,
+    '--self-contained', $autonomo, '-o', $saida,
+    "-p:Version=$Versao", "-p:FileVersion=$Versao.0", '-p:PublishReadyToRun=false', '--nologo'
+)
+& dotnet @argumentos
+if ($LASTEXITCODE -ne 0) { throw "Falha ao publicar $Arquitetura." }
+Confirmar-Arquitetura (Join-Path $saida 'UltimateMediaDownloader.exe')
 
-# --- 5. Arquivos legais ----------------------------------------------------
+Copy-Item -Path (Join-Path $toolsOrigem '*') -Destination $toolsDestino -Recurse
+foreach ($nome in @('LICENSE', 'NOTICE')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $nome) -Destination $saida
+}
+Get-ChildItem -LiteralPath $saida -Filter '*.pdb' -Recurse -File | Remove-Item -Force
 
-foreach ($arquivo in @('LICENSE', 'NOTICE')) {
-    if (Test-Path (Join-Path $root $arquivo)) {
-        Copy-Item (Join-Path $root $arquivo) $saida -Force
-    }
+$zip = Join-Path $dist "$nomePacote-portable.zip"
+Compress-Archive -Path (Join-Path $saida '*') -DestinationPath $zip -CompressionLevel Optimal
+
+if ($iscc) {
+    $iss = Join-Path $PSScriptRoot 'instalador.iss'
+    $arquiteturaInno = if ($Arquitetura -eq 'win-arm64') { 'arm64' } else { 'x64compatible' }
+    $argumentosInno = @(
+        "/DMyAppVersion=$Versao", "/DMyArchitecture=$arquiteturaInno",
+        "/DMySourceDir=$saida", "/O$dist", "/F$nomePacote-setup", $iss
+    )
+    & $iscc @argumentosInno
+    if ($LASTEXITCODE -ne 0) { throw "Falha ao gerar o instalador $Arquitetura." }
+} else {
+    Write-Host 'Inno Setup 6.3+ nao encontrado. ZIP portatil gerado.'
 }
 
-# Remove restos de compilacao que nao devem ser distribuidos.
-Get-ChildItem $saida -Filter '*.pdb' -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
-
-# --- 6. Resumo -------------------------------------------------------------
-
-Write-Host "`n--- Conteudo ---" -ForegroundColor Cyan
-
-$total = 0
-Get-ChildItem $saida -Recurse -File | ForEach-Object { $total += $_.Length }
-
-Get-ChildItem $saida -File | Sort-Object Length -Descending | ForEach-Object {
-    Write-Host ("  {0,-42} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB))
-}
-Get-ChildItem $toolsDestino -File | ForEach-Object {
-    Write-Host ("  tools\{0,-36} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB))
-}
-
-Write-Host ("`n  TOTAL: {0:N1} MB" -f ($total / 1MB)) -ForegroundColor Yellow
-
-# --- 7. Pacote portatil ----------------------------------------------------
-
-$zip = Join-Path $dist "UltimateMediaDownloader-$Versao-portable.zip"
-if (Test-Path $zip) { Remove-Item $zip -Force }
-
-Write-Host "`nCompactando (pode demorar)..." -ForegroundColor Cyan
-Compress-Archive -Path "$saida\*" -DestinationPath $zip -CompressionLevel Optimal
-
-$zipMb = (Get-Item $zip).Length / 1MB
-Write-Host ("  {0}  ({1:N1} MB)" -f (Split-Path $zip -Leaf), $zipMb) -ForegroundColor Green
-
-# --- 8. Instalador, se o Inno Setup estiver disponivel ---------------------
-
-$iss = Join-Path $root 'instalador.iss'
-$iscc = @(
-    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-    "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-) | Where-Object { Test-Path $_ } | Select-Object -First 1
-
-if ($iscc -and (Test-Path $iss)) {
-    Write-Host "`nGerando instalador com Inno Setup..." -ForegroundColor Cyan
-    & $iscc "/DMyAppVersion=$Versao" $iss
-
-    if ($LASTEXITCODE -eq 0) {
-        Get-ChildItem $dist -Filter '*setup*.exe' | ForEach-Object {
-            Write-Host ("  {0}  ({1:N1} MB)" -f $_.Name, ($_.Length / 1MB)) -ForegroundColor Green
-        }
-    } else {
-        Write-Warning "O Inno Setup retornou erro."
-    }
-} elseif (Test-Path $iss) {
-    Write-Host "`nInno Setup nao encontrado. Para gerar o instalador:" -ForegroundColor Yellow
-    Write-Host "  1. Instale de https://jrsoftware.org/isdl.php"
-    Write-Host "  2. Rode este script novamente"
-    Write-Host "`nO pacote portatil (zip) ja esta pronto e funciona sem instalador." -ForegroundColor DarkGray
-}
-
-Write-Host "`n=== Pronto ===" -ForegroundColor Green
-Write-Host "Aplicativo: $saida\UltimateMediaDownloader.exe"
-Write-Host "Portatil:   $zip`n"
+Write-Host "Artefatos em $dist"

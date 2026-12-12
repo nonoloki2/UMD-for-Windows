@@ -9,6 +9,9 @@ using UMD.Core.Tools;
 // verificar, no seu Windows, que a Fase 1 funciona de ponta a ponta.
 
 Console.OutputEncoding = Encoding.UTF8;
+if (args is ["--test-instagram-names"])
+    return TestInstagramNames();
+
 Console.WriteLine("=== UMD .NET - teste do motor ===\n");
 
 // ---------------------------------------------------------------------------
@@ -251,3 +254,33 @@ foreach (var line in (result.RawOutput ?? "").Split('\n').TakeLast(15))
 return 1;
 
 static string Quote(string arg) => arg.Contains(' ') ? $"\"{arg}\"" : arg;
+
+static int TestInstagramNames()
+{
+    var engine = new YtDlpEngine(new ToolManager());
+    var settings = new AppSettings();
+    const string instagram = "https://www.instagram.com/p/Exemplo/";
+    const string youtube = "https://www.youtube.com/watch?v=Exemplo";
+    const string prefix = "%(id,playlist_id)s-%(playlist_index|0)s - ";
+    const string original = "%(title).200B.%(ext)s";
+
+    Verify(instagram, prefix + original, protectExisting: true);
+    Verify(youtube, original, protectExisting: false);
+
+    settings.Download.OutputTemplate = @"Colecao\%(title)s.%(ext)s";
+    Verify(instagram, @"Colecao\" + prefix + "%(title)s.%(ext)s", protectExisting: true);
+
+    Console.WriteLine("Modelos de nomes do Instagram verificados.");
+    return 0;
+
+    void Verify(string url, string expectedTemplate, bool protectExisting)
+    {
+        var arguments = engine.BuildDownloadArguments(settings.CreateRequest(url));
+        var outputIndex = arguments.IndexOf("-o");
+        if (outputIndex < 0 || arguments[outputIndex + 1] != expectedTemplate ||
+            arguments.Contains("--no-overwrites") != protectExisting)
+        {
+            throw new InvalidOperationException($"Argumentos inesperados para {url}: {string.Join(' ', arguments)}");
+        }
+    }
+}
